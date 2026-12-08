@@ -268,8 +268,8 @@ def IdentifyCostOneTransition(permutation):
     permutation -> (transition, permutation)
     """
     secondPermutation = tuple(list(permutation[1:]) + list(permutation[0]))
-    permOneAddress = Permutations.index(permutation) + 1
-    permTwoAddress = Permutations.index(secondPermutation) + 1
+    permOneAddress = PermutationAddresses[permutation]
+    permTwoAddress = PermutationAddresses[secondPermutation]
     transition = (permOneAddress, permTwoAddress)
     return (transition, secondPermutation)
 
@@ -281,8 +281,8 @@ def IdentifyCostTwoTransition(permutation):
     permutation -> (transition, permutation)
     """
     secondPermutation = tuple(list(permutation[2:]) + list(permutation[1]) + list(permutation[0]))
-    permOneAddress = Permutations.index(permutation) + 1
-    permTwoAddress = Permutations.index(secondPermutation) + 1
+    permOneAddress = PermutationAddresses[permutation]
+    permTwoAddress = PermutationAddresses[secondPermutation]
     transition = (permOneAddress, permTwoAddress)
     return (transition, secondPermutation)
 
@@ -322,6 +322,7 @@ else:
 Permutations = list(itertools.permutations(UsedCharacters))
 permCount = len(Permutations)
 Destinations = {i+1: Permutations[i] for i in range(permCount)}
+PermutationAddresses = {word: i for i, word in Destinations.items()}
 Destinations[0] = 0
 # Cutoffs are the lengths of the shortest known superpermutation
 # of the order given by the key
