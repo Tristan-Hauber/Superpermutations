@@ -1,9 +1,9 @@
 import itertools
-from gurobipy import (GRB, quicksum, Model)
 from time import time
 import string
 from math import factorial as f
-import sys
+import argparse
+from overlap_graph import adjacency, cycles, improper_edges, overlap_costs, strongly_connected
 
 version = 'TSP S 2020-01-21 v1'
 
@@ -24,8 +24,24 @@ suggestHeuristicSolutions = 1 # 0 or 1
 maxAndMinTransitionsOfCostAssumptions = 0 # 0 or 1
 mipFocus = 3 # 0-3 inclusive
 partitionVariable = -1 # 0-5 inclusive
-if len(sys.argv) > 1:
-    partitionVariable = int(sys.argv[1])
+parser = argparse.ArgumentParser(description="Search for a short superpermutation.")
+parser.add_argument("partition", nargs="?", default=partitionVariable, type=int)
+parser.add_argument("--order", type=int, default=order)
+parser.add_argument("--max-cost", type=int, default=maxDesiredCost)
+parser.add_argument("--keep-improper-arcs", action="store_true",
+                    help="skip the legacy two-hop edge filter")
+parser.add_argument("--graph-only", action="store_true",
+                    help="build and count the overlap graph without running Gurobi")
+args = parser.parse_args()
+order, maxDesiredCost, partitionVariable = args.order, args.max_cost, args.partition
+if not 3 <= order <= 8 or not 3 <= maxDesiredCost <= order:
+    parser.error("use an order from 3 to 8 and a max cost from 3 to that order")
+if partitionVariable != -1 and order != 6:
+    parser.error("the hard-coded partitions apply only to order 6")
+if args.keep_improper_arcs:
+    removeImproperArcs = 0
+if maxDesiredCost < order or removeImproperArcs or partitionVariable != -1:
+    print("Restricted graph/partition: an optimum here does not certify the unrestricted minimum.")
 
 maximumNumberOfSubToursForHeuristicSolution = 5 # 2+
 
@@ -64,31 +80,13 @@ def GetUsedXVariables():
     return set(x for x in X if X[x].x > 0.9)
 
 def FindAllSubTours(usedXVariables):
-    subTours = []
-    # Repeatedly choose a used transition, then follow the transitions
-    # until they form a loop. Save this loop as a set of transitions,
-    # then finally return a list of all loops.
-    while len(usedXVariables) > 0:
-        subTour = list()
-        initialTransition = min(usedXVariables)
-        usedXVariables.remove(initialTransition)
-        subTour.append(initialTransition)
-        destination = initialTransition[1]
-        while destination != initialTransition[0]:
-            for transition in usedXVariables:
-                if transition[0] == destination:
-                    destination = transition[1]
-                    usedXVariables.remove(transition)
-                    subTour.append(transition)
-                    break
-        subTours.append(subTour)
-    return subTours
+    return cycles(usedXVariables)
 
 def Callback(model,where):
    
     if where == GRB.Callback.MIPSOL:
         
-        UsedX = set(k for (k,v) in zip(X.keys(), m.cbGetSolution(X.values())) if v > 0.9)
+        UsedX = set(k for (k,v) in zip(X.keys(), model.cbGetSolution(list(X.values()))) if v > 0.9)
         subTours = FindAllSubTours(UsedX)
         if len(subTours) not in SubTourLengthStats:
             SubTourLengthStats[len(subTours)] = 1
@@ -160,7 +158,7 @@ def Callback(model,where):
             m.cbUseSolution()
             m._bestObj = m.cbGet(GRB.Callback.MIPNODE_OBJBST)
         
-        XVars = {k:v for (k,v) in zip(X.keys(), m.cbGetNodeRel(X.values())) if v > 0.001}
+        XVars = {k:v for (k,v) in zip(X.keys(), model.cbGetNodeRel(list(X.values()))) if v > 0.001}
         components = IdentifyStrongComponents(XVars)
         if len(components) > 1:
             for component in components:
@@ -183,23 +181,6 @@ def RemoveSimpleCycles():
                         if (i,j) in X
                         ) <= len(subTour) - 1
                 )
-
-def IdentifyImproperEdges():
-    improperEdges = set()
-    for (i,j) in Cost:
-        for k in Destinations:
-            if (i,k) in Cost and (k,j) in Cost:
-                if Cost[i,k] + Cost[k,j] <= Cost[i,j]:
-                    improperEdges.add((i,j))
-                    break
-    return improperEdges    
-
-def IdentifyMaxCostEdges():
-    maxCostEdges = set()
-    for (i,j) in Cost:
-        if (Cost[(i,j)] > maxDesiredCost and i != 0):
-            maxCostEdges.add((i,j))
-    return maxCostEdges
 
 def CalculateCycleData(cycleLength):
     # Apparently this isn't used.
@@ -319,44 +300,10 @@ def AddCutFromTransitions(transitions):
                     ) <= len(traversedLocations) - 1)
 
 def IdentifyStrongComponents(XVars):
-    ResetAllVertices()
-    FindAllNeighbours(XVars)
-    ListOfVertices = []
-    StrongComponents = {} # {root: [assigned vertices]}
-    for vertex in VertexStats:
-        Visit(vertex, ListOfVertices)
-    for vertex in ListOfVertices:
-        Assign(vertex, vertex, StrongComponents)
-    return list(StrongComponents.values())
+    active = (edge for edge, value in XVars.items() if value > epsilon)
+    outgoing, incoming = adjacency(active, Destinations)
+    return strongly_connected(outgoing, incoming)
 
-def ResetAllVertices():
-    for vertex in VertexStats:
-        VertexStats[vertex] = [[], [], False, False, 0]
-
-def FindAllNeighbours(XVars):
-    for (i,j) in XVars:
-        if XVars[(i,j)] > epsilon:
-            VertexStats[i][0] += [j]
-            VertexStats[j][1] += [i]
-
-def Visit(vertex, ListOfVertices):
-    if not VertexStats[vertex][2]:
-        VertexStats[vertex][2] = True
-        for vertexTwo in VertexStats[vertex][0]:
-            Visit(vertexTwo, ListOfVertices)
-        ListOfVertices.insert(0, vertex)
-
-def Assign(vertex, root, StrongComponents):
-    if not VertexStats[vertex][3]:
-        VertexStats[vertex][3] = True
-        VertexStats[vertex][4] = root
-        if root not in StrongComponents:
-            StrongComponents[root] = [vertex]
-        else:
-            StrongComponents[root].append(vertex)
-        for vertexTwo in VertexStats[vertex][1]:
-            Assign(vertexTwo, root, StrongComponents)
-        
 # =============================================================================
                         
 timeStamp = time()
@@ -385,35 +332,21 @@ print('Finished defining sets, taking', time() - timeStamp, 'seconds')
 timeStamp = time()
 
 # Listing data
-Cost = {}
-for i in Destinations:
-    for j in Destinations:
-        if i != j:
-            if i == 0:
-                # Leaving from zero perm. Starting string
-                Cost[(i,j)] = order
-            elif j == 0:
-                # Arriving at zero perm. Finishing string
-                Cost[(i,j)] = 0
-            else:
-                Cost[(i,j)] = order - Overlap(i,j)
-print('Cost dictionary complete', time() - timeStamp)
-maxCostEdges = IdentifyMaxCostEdges()
-for transition in maxCostEdges:
-    del Cost[transition]
-print('Expensive edges removed', time() - timeStamp)
+Cost = overlap_costs(Destinations, order, maxDesiredCost)
+Outgoing, Incoming = adjacency(Cost, Destinations)
+print('Capped cost dictionary complete', time() - timeStamp)
 if removeImproperArcs:
-    improperEdges = IdentifyImproperEdges()
-    for transition in improperEdges:
+    for transition in improper_edges(Cost, Outgoing):
         del Cost[transition]
-print('Improper edges removed', time() - timeStamp)
-VertexStats = {
-        d: [[], [], False, False, 0] for d in Destinations
-        } # out-neighbours, in-neighbours, visited, assigned, root
+    Outgoing, Incoming = adjacency(Cost, Destinations)
+print('Improper edge pass complete', time() - timeStamp)
+if args.graph_only:
+    print(f"{permCount} permutations; {len(Cost)} arcs including dummy node")
+    raise SystemExit(0)
+
+from gurobipy import GRB, quicksum, Model
+
 epsilon = 0.001
-ListOfVertices = []
-extraCuts = 0
-print('Finished listing data, taking', time() - timeStamp, 'seconds')
 
 for seed in range(NumberOfTimesToRun):
     
@@ -453,13 +386,13 @@ for seed in range(NumberOfTimesToRun):
     m.addConstr(X[0,1] == 1) # To reduce symmetry, choose first Destination
     FlowConstraint = {i:
         m.addConstr(
-                quicksum(X[i,j] for j in Destinations if (i,j) in X)
-                == quicksum(X[j,i] for j in Destinations if (j,i) in X)
+                quicksum(X[i,j] for j in Outgoing[i])
+                == quicksum(X[j,i] for j in Incoming[i])
                 )
         for i in Destinations}
     VisitEveryPermutation = {i:
         m.addConstr(
-                quicksum(X[i,j] for j in Destinations if (i,j) in X) == 1
+                quicksum(X[i,j] for j in Outgoing[i]) == 1
                 )
         for i in Destinations}
     if removeCostOneCycles and order > 1:
@@ -499,6 +432,8 @@ for seed in range(NumberOfTimesToRun):
         while True:
             constraintsAdded = False
             m.optimize()
+            if not m.SolCount:
+                raise RuntimeError(f"No solution to the LP relaxation (status {m.Status})")
             XVars = {x:X[x].x for x in X}
             strongComponents = IdentifyStrongComponents(XVars)
             if len(strongComponents) > 1:
@@ -525,7 +460,11 @@ for seed in range(NumberOfTimesToRun):
     
     m.optimize(Callback)
     
+    if not m.SolCount:
+        raise RuntimeError(f"No feasible tour returned (status {m.Status})")
     subTours = FindAllSubTours(GetUsedXVariables())
+    if len(subTours) != 1:
+        raise RuntimeError(f"Solver returned {len(subTours)} disconnected subtours")
     permutationTour = subTours[0]
     string = ""
     destination = 0
@@ -540,6 +479,9 @@ for seed in range(NumberOfTimesToRun):
                     for i in permTwo[Overlap(transition[0], destination):]:
                         string += i
                 break
+    windows = {tuple(string[i:i+order]) for i in range(len(string) - order + 1)}
+    if not set(Permutations).issubset(windows):
+        raise RuntimeError("Rendered string is missing permutations")
     endTime = time()
     runTimes.append(endTime - startTime)
     print('Time taken using seed', seed, 'is', endTime - startTime, 'seconds.\n')
