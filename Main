@@ -3,7 +3,7 @@ from time import time
 import string
 from math import factorial as f
 import argparse
-from overlap_graph import adjacency, cycles, improper_edges, overlap_costs, strongly_connected
+from overlap_graph import adjacency, cycles, overlap_costs, strongly_connected
 
 version = 'TSP S 2020-01-21 v1'
 
@@ -332,14 +332,10 @@ print('Finished defining sets, taking', time() - timeStamp, 'seconds')
 timeStamp = time()
 
 # Listing data
-Cost = overlap_costs(Destinations, order, maxDesiredCost)
+Cost = overlap_costs(Destinations, order, maxDesiredCost,
+                     proper_only=bool(removeImproperArcs))
 Outgoing, Incoming = adjacency(Cost, Destinations)
-print('Capped cost dictionary complete', time() - timeStamp)
-if removeImproperArcs:
-    for transition in improper_edges(Cost, Outgoing):
-        del Cost[transition]
-    Outgoing, Incoming = adjacency(Cost, Destinations)
-print('Improper edge pass complete', time() - timeStamp)
+print('Overlap graph complete', time() - timeStamp)
 if args.graph_only:
     print(f"{permCount} permutations; {len(Cost)} arcs including dummy node")
     raise SystemExit(0)

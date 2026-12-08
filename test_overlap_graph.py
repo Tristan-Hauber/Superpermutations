@@ -42,6 +42,28 @@ class OverlapGraphTest(unittest.TestCase):
                     })
 
 
+    def test_proper_templates_against_real_two_hop_oracle(self):
+        for order in (3, 4, 5):
+            vertices = {0: 0, **dict(enumerate(permutations(range(order)), 1))}
+            dense = dense_reference(vertices, order, order)
+            proper = {edge: weight for edge, weight in dense.items()
+                      if 0 in edge or not any(
+                          (edge[0], k) in dense and (k, edge[1]) in dense
+                          and dense[edge[0], k] + dense[k, edge[1]] == weight
+                          for k in vertices if k != 0)}
+            for cap in range(1, order + 1):
+                with self.subTest(order=order, cap=cap):
+                    expected = {edge: weight for edge, weight in proper.items()
+                                if 0 in edge or weight <= cap}
+                    result = overlap_costs(vertices, order, cap, proper_only=True)
+                    self.assertEqual(list(result.items()), list(expected.items()))
+
+    def test_dummy_does_not_prune_proper_full_cost_edges(self):
+        vertices = {0: 0, **dict(enumerate(permutations(range(4)), 1))}
+        costs = overlap_costs(vertices, 4, 4, proper_only=True)
+        full_cost = {(i, j) for (i, j), w in costs.items() if i and j and w == 4}
+        self.assertEqual(len(full_cost), 96)
+
     def test_order_seven_length_tour_does_not_recurse(self):
         count = 5041
         edges = [(i, (i + 1) % count) for i in range(count)]
